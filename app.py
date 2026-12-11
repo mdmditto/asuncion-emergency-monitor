@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 import folium
 from streamlit_folium import st_folium
+from branca.element import MacroElement, Template
 from analisis import leer_csv, zonas
 from arboles import leer_arboles, priorizar, CATEGORIAS
 
@@ -37,6 +38,39 @@ def color_prioridad_arbol(nivel, sin_luz_cerca):
         return PALETA_5['critica'] if pd.notna(sin_luz_cerca) and sin_luz_cerca > 0 else PALETA_5['muy_alta']
     return {2: PALETA_5['alta'], 3: PALETA_5['media'],
             4: PALETA_5['baja']}.get(nivel, COLOR_DESCONOCIDO)
+
+class AjustarVista(MacroElement):
+    # Un mapa dentro de una pestaña oculta mide 0x0 px y fit_bounds lo deja en zoom 0
+    # (el mundo entero). Este ajuste se repite cuando el mapa obtiene tamaño real.
+    _template = Template('''
+        {% macro script(this, kwargs) %}
+        (function (mapa, limites) {
+            // Se reencuadra en cada cambio de tamaño hasta que la persona mueve el mapa.
+            var tocado = false;
+            ['mousedown', 'wheel', 'touchstart', 'keydown'].forEach(function (ev) {
+                mapa.getContainer().addEventListener(ev, function () { tocado = true; }, {passive: true});
+            });
+            function ajustar() {
+                mapa.invalidateSize();
+                var t = mapa.getSize();
+                if (tocado || t.x === 0 || t.y === 0) return;
+                mapa.fitBounds(limites, {maxZoom: {{ this.max_zoom }}, animate: false});
+            }
+            mapa.on('resize', ajustar);
+            window.addEventListener('resize', ajustar);
+            ajustar();
+        })({{ this._parent.get_name() }}, {{ this.limites|tojson }});
+        {% endmacro %}
+    ''')
+
+    def __init__(self, limites, max_zoom=15):
+        super().__init__()
+        self._name = 'AjustarVista'
+        self.limites = limites
+        self.max_zoom = max_zoom
+
+def ajustar_vista(mapa, lat, lng):
+    AjustarVista([[float(lat.min()), float(lng.min())], [float(lat.max()), float(lng.max())]]).add_to(mapa)
 
 def leyenda_colores(etiquetas):
     items = ''.join(
@@ -91,7 +125,7 @@ def vista_luz(d,z,nombre,radio):
         detalle=f'<b>{titulo}</b><br>{r.zona_id}<br>Sin luz: {r.sin_luz}/{r.reportes_total} ({r.pct_sin_luz:.1f}%)<br>Mediana: {h}<br>Gravedad: {r.indice_gravedad:.1f}<br>{html.escape(r.verificar)}'
         folium.Circle([r.latitud,r.longitud],radius=radio,color=color,weight=1,fill=True,fill_color=color,fill_opacity=.12,tooltip=titulo,popup=folium.Popup(detalle,max_width=300)).add_to(mapa)
         folium.CircleMarker([r.latitud,r.longitud],radius=5,color=color,fill=True,fill_color=color,fill_opacity=.9,tooltip=detalle).add_to(mapa)
-    if len(f): mapa.fit_bounds([[f.latitud.min(),f.longitud.min()],[f.latitud.max(),f.longitud.max()]],max_zoom=15)
+    if len(f): ajustar_vista(mapa,f.latitud,f.longitud)
     st_folium(mapa,height=570,use_container_width=True,returned_objects=[],key='mapa_luz')
     leyenda_colores([(PALETA_5['critica'], 'Crítica: 80–100'), (PALETA_5['muy_alta'], 'Muy alta: 60–<80'), (PALETA_5['alta'], 'Alta: 40–<60'), (PALETA_5['media'], 'Media: 20–<40'), (PALETA_5['baja'], 'Baja: 0–<20')])
     st.caption('Puntaje de gravedad o concentración relativa, según el ranking. Verde indica menor prioridad relativa, no suministro restablecido.')
@@ -132,7 +166,10 @@ def vista_arboles(a,nombre,radio):
             folium.CircleMarker([r.lat,r.lng],radius=7 if nivel==1 else 5,color=color_prioridad_arbol(nivel,r.sin_luz_cerca),fill=True,fill_color=color_prioridad_arbol(nivel,r.sin_luz_cerca),fill_opacity=.9,tooltip=titulo,popup=folium.Popup(detalle,max_width=320)).add_to(capa)
         capa.add_to(mapa)
     folium.LayerControl().add_to(mapa)
-    if len(f): mapa.fit_bounds([[f.lat.min(),f.lng.min()],[f.lat.max(),f.lng.max()]],max_zoom=15)
+    # Encuadre inicial sobre los árboles con barrio de Asunción, como el mapa eléctrico;
+    # los registros sin barrio (área metropolitana) siguen en el mapa al alejar el zoom.
+    encuadre=f[f.barrio_identificado] if f.barrio_identificado.any() else f
+    if len(encuadre): ajustar_vista(mapa,encuadre.lat,encuadre.lng)
     st_folium(mapa,height=570,use_container_width=True,returned_objects=[],key='mapa_arboles')
     leyenda_colores([(PALETA_5['critica'], 'P1: cables + reportes sin luz cercanos'), (PALETA_5['muy_alta'], 'P1: cables sin reportes sin luz cercanos confirmados'), (PALETA_5['alta'], 'P2: bloqueo total'), (PALETA_5['media'], 'P3: carril'), (PALETA_5['baja'], 'P4: vereda'), (COLOR_DESCONOCIDO, 'Por verificar')])
     st.caption('Los dos colores rojos corresponden a P1. No se confirma que el árbol cause el corte. N/D indica ausencia de información eléctrica cercana, no ausencia de corte.')
