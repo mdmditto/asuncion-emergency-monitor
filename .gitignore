@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+.env
+
+# Data files
+*.csv
+*.xlsx
+*.parquet
+data/
+downloads/
+
+# Credentials
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# Installers and compressed files
+*.deb
+*.zip
+
+# IDE
+.vscode/
+
+# Windows metadata
+*:Zone.Identifier
+
+# Logs
+*.log
+
+# Cloudflare
+.cloudflared/
